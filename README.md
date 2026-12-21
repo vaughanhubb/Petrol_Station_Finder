@@ -131,7 +131,11 @@ GET /fuel-finder/near?latitude=51.5013&longitude=-0.1418&maxDistanceMiles=5
 It returns open stations within the radius, nearest first, each with its address, coordinates,
 brand, phone number, distance, amenities, opening hours, fuel types sold and current prices
 (`e10`, `e5`, `b7_Standard`, `b7_Premium`, `b10`, `hvo`, in pence per litre). If the gov.uk API
-can't be reached it returns `502` with a problem-details body.
+can't be reached or returns no usable data, it returns `502` with a problem-details body.
+
+`maxDistanceMiles` must be from 1 to 100 (the default is 20). Other values return `400`. The Web app
+accepts 30 searches per minute from each client address, and returns `429` above that limit.
+Behind a reverse proxy, configure forwarded headers in the Web app. Without them, all users share one limit.
 
 `Fuel_Station_Locator.ApiService/Fuel_Station_Locator.ApiService.http` has a ready-made request
 for Visual Studio and VS Code.
@@ -142,9 +146,15 @@ for Visual Studio and VS Code.
 dotnet test
 ```
 
-`Fuel_Station_Locator.Tests` starts the whole application with Aspire's testing host and checks
-that the search page loads. It uses dummy credentials, so it needs neither real secrets nor
-access to gov.uk.
+`Fuel_Station_Locator.Tests` has two types of test. The service tests run the ApiService and the Web
+app in memory against a stub of the gov.uk API. The Aspire test starts the whole application and checks
+that the search page loads. No test needs real secrets or access to gov.uk.
+
+The tests for `wwwroot/app.js` use the test runner in Node.js (version 20 or later), with no packages:
+
+```bash
+node --test Fuel_Station_Locator.Tests/js/app.test.js
+```
 
 ## Project structure
 
@@ -161,7 +171,7 @@ Fuel_Station_Locator/
 │   ├── wwwroot/app.css                        Layout and light/dark themes
 │   └── Program.cs                             Serves the page and forwards searches
 ├── Fuel_Station_Locator.ServiceDefaults/  Shared Aspire defaults (telemetry, health checks, resilience)
-├── Fuel_Station_Locator.Tests/            Aspire integration test
+├── Fuel_Station_Locator.Tests/            Service tests, Aspire integration test, app.js tests
 └── docs/images/                           Screenshots for this README
 ```
 

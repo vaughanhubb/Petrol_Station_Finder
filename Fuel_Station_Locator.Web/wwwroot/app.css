@@ -2,6 +2,11 @@ html, body {
     font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
+/* Bootstrap's .d-flex is also !important and comes later than its own [hidden] rule, so it wins without this */
+[hidden] {
+    display: none !important;
+}
+
 /* ---- Theme tokens (light default, dark via Bootstrap's data-bs-theme) ---- */
 :root {
     --page-side-bg: #dfe4ea;      /* empty area either side of the page */

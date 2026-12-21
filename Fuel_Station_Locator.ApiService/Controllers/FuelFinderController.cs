@@ -1,4 +1,7 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Polly;
 using Fuel_Station_Locator.ApiService.Models;
 using Fuel_Station_Locator.ApiService.Services;
 
@@ -9,6 +12,7 @@ namespace Fuel_Station_Locator.ApiService.Controllers;
 /// The gov.uk API has no location search: it returns every UK forecourt, so FuelFinderClient
 /// caches them all and this controller filters by distance (Haversine formula).
 /// </summary>
+[ApiController]
 public class FuelFinderController : ControllerBase
 {
     private readonly FuelFinderClient _fuelFinder;
@@ -27,7 +31,7 @@ public class FuelFinderController : ControllerBase
     public async Task<ActionResult<List<FuelStationResult>>> FindFuelStationsNear(
         [FromQuery] double latitude,
         [FromQuery] double longitude,
-        [FromQuery] int maxDistanceMiles = 20,
+        [FromQuery, Range(1, 100)] int maxDistanceMiles = 20,
         CancellationToken cancellationToken = default)
     {
         IReadOnlyList<FuelStationResult> allStations;
@@ -35,10 +39,11 @@ public class FuelFinderController : ControllerBase
         {
             allStations = await _fuelFinder.GetAllStationsAsync(cancellationToken);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException
+            or JsonException or ExecutionRejectedException)
         {
             _logger.LogError(ex, "Error fetching from gov.uk Fuel Finder API");
-            return Problem(title: "gov.uk Fuel Finder API unavailable", detail: ex.Message, statusCode: StatusCodes.Status502BadGateway);
+            return Problem(title: "gov.uk Fuel Finder API unavailable", detail: "Live fuel prices are temporarily unavailable. Try again in a few minutes.", statusCode: StatusCodes.Status502BadGateway);
         }
 
         var stations = new List<FuelStationResult>();

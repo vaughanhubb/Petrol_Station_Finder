@@ -36,6 +36,8 @@ public class FuelFinderClient
     // so every call goes through _requestLock and calls are spaced at least MinRequestInterval apart.
     private static readonly TimeSpan MinRequestInterval = TimeSpan.FromMilliseconds(650);
     private readonly SemaphoreSlim _requestLock = new(1, 1);
+    // The resilience handler's timeouts end at the response headers, so this also covers a stalled body
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
     private DateTimeOffset _lastRequest = DateTimeOffset.MinValue;
 
     private readonly TimeSpan _stationCacheDuration;
@@ -71,15 +73,16 @@ public class FuelFinderClient
             if (_cachedStations != null && DateTimeOffset.UtcNow < _pricesExpiry)
                 return _cachedStations;
 
+            // Every request shares this load, so the caller's token must not cancel it. SendRateLimitedAsync limits each call.
             var started = DateTimeOffset.UtcNow;
 
             if (_forecourts == null || DateTimeOffset.UtcNow >= _forecourtsExpiry)
             {
-                _forecourts = await GetAllBatchesAsync<PfsRecord>("pfs", cancellationToken);
+                _forecourts = await GetAllBatchesAsync<PfsRecord>("pfs", CancellationToken.None);
                 _forecourtsExpiry = DateTimeOffset.UtcNow + _stationCacheDuration;
             }
 
-            var prices = await GetAllBatchesAsync<PfsPriceRecord>("pfs/fuel-prices", cancellationToken);
+            var prices = await GetAllBatchesAsync<PfsPriceRecord>("pfs/fuel-prices", CancellationToken.None);
 
             var pricesByNode = new Dictionary<string, List<PfsFuelPrice>>();
             foreach (var p in prices)
@@ -145,6 +148,10 @@ public class FuelFinderClient
                 break;
         }
 
+        // The live data is never empty, so an empty result is a fault and must not be cached.
+        if (all.Count == 0)
+            throw new HttpRequestException($"Fuel Finder {path} returned no records.");
+
         return all;
     }
 
@@ -161,9 +168,11 @@ public class FuelFinderClient
                 await Task.Delay(wait, cancellationToken);
 
             using var request = createRequest();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(RequestTimeout);
             try
             {
-                return await _httpClient.SendAsync(request, cancellationToken);
+                return await _httpClient.SendAsync(request, timeout.Token);
             }
             finally
             {

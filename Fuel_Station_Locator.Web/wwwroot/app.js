@@ -15,6 +15,8 @@
     let currentLon = -0.1278;
     // Last geocoded query, so Submit doesn't re-geocode an address that Update Location already resolved
     let resolvedQuery = null;
+    // Number of the latest search, so a slow earlier search can't overwrite a newer one
+    let latestSearch = 0;
 
     // Table state: full result set from the last search, current sort and page
     let results = [];
@@ -148,7 +150,9 @@
         }
     }
 
+    // Replaces the results with a message; clearing them stops a sort click from redrawing the old rows
     function setTableMessage(text, cssClass) {
+        results = [];
         var tbody = document.getElementById('stationsTableBody');
         if (tbody) {
             tbody.innerHTML = '<tr><td colspan="8" class="text-center ' + cssClass + ' py-4">' + escapeHtml(text) + '</td></tr>';
@@ -195,13 +199,16 @@
         }
 
         setStatus('<small>Resolving location... Please wait.</small>');
+        var search = latestSearch;
 
         resolveLocation(addressInput.value)
             .then(function(coords) {
+                if (search !== latestSearch) return; // a search started since, and it owns the status
                 console.log('Location updated:', coords);
                 setStatus('<small>Location set to ' + escapeHtml(resolvedQuery) + '</small>');
             })
             .catch(function(error) {
+                if (search !== latestSearch) return;
                 console.error('Geocoding error:', error);
                 setStatus('<small class="text-danger">Failed to geocode. Try a different location.</small>');
             });
@@ -218,19 +225,22 @@
         }
 
         var distance = document.getElementById('distance') ? document.getElementById('distance').value : 20;
-        var place = ''; // location name as entered, captured when this search starts
+        var place = addressInput.value.trim();
+        var search = ++latestSearch;
 
         setStatus('<small>Resolving location... Please wait.</small>');
 
         resolveLocation(addressInput.value)
             .catch(function(error) {
+                if (search !== latestSearch) throw null;
                 console.error('Geocoding error:', error);
                 setStatus('<small class="text-danger">Failed to geocode. Try a different location.</small>');
+                setTableMessage('Could not find that location. Try again, or try a different location.', 'text-danger');
                 throw null; // already reported; skip the search
             })
             .then(function(coords) {
+                if (search !== latestSearch) throw null;
                 console.log('Search Location:', coords);
-                place = resolvedQuery;
                 setStatus('<small>Searching near ' + escapeHtml(place) + '...</small>');
                 setTableMessage('Loading live prices from gov.uk Fuel Finder...', 'text-body-secondary');
 
@@ -251,6 +261,7 @@
                 });
             })
             .then(function(data) {
+                if (search !== latestSearch) return;
                 if (!Array.isArray(data)) {
                     throw new Error('Unexpected response from API');
                 }
@@ -259,7 +270,6 @@
                           escapeHtml(place) + '</small>');
 
                 if (data.length === 0) {
-                    results = [];
                     setTableMessage('No fuel stations found within ' + distance + ' miles. Try increasing the search radius or selecting a different location.', 'text-body-secondary');
                     return;
                 }
@@ -268,7 +278,7 @@
                 displayResults(data);
             })
             .catch(function(error) {
-                if (!error) return; // geocoding failure already shown
+                if (!error || search !== latestSearch) return; // already shown, or a newer search is running
                 console.error('Search error:', error);
                 setTableMessage('Error: ' + error.message, 'text-danger');
             });
@@ -940,7 +950,7 @@
 
         // BOM so Excel opens the file as UTF-8
         var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-        var query = (resolvedQuery || 'search').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+        var query = (searchedPlace || 'search').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
         var link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = 'fuel-stations-' + query + '-' + new Date().toISOString().slice(0, 10) + '.csv';

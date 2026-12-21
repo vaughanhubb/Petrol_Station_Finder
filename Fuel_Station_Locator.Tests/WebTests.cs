@@ -1,3 +1,4 @@
+using Aspire.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Fuel_Station_Locator.Tests;
@@ -15,10 +16,14 @@ public class WebTests
 
         var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.Fuel_Station_Locator_AppHost>(cancellationToken);
 
-        // Dummy credentials so the test doesn't need real gov.uk secrets or network access;
-        // the page renders even though the ApiService's background data load will fail.
+        // Dummy credentials so the test does not need real gov.uk secrets.
         appHost.Configuration["Parameters:fuelfinder-client-id"] = "test-client-id";
         appHost.Configuration["Parameters:fuelfinder-client-secret"] = "test-client-secret";
+
+        // Port 9 is unreachable, so the dummy credentials never leave this computer.
+        // The page still renders when the ApiService cannot load its data.
+        var apiService = appHost.Resources.OfType<ProjectResource>().Single(r => r.Name == "apiservice");
+        appHost.CreateResourceBuilder(apiService).WithEnvironment("FuelFinderApi__BaseUrl", "http://localhost:9");
 
         appHost.Services.AddLogging(logging =>
         {
