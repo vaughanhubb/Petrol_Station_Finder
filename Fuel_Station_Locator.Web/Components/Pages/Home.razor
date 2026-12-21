@@ -19,9 +19,10 @@
                 <label for="addressInput" class="form-label fw-bold">Enter Location</label>
                 <div class="input-group">
                     <input type="text" id="addressInput" class="form-control" placeholder="e.g., 'SW1A 1AA' or 'London, UK'">
-                    <button onclick="updateLocation()" class="btn btn-outline-secondary">Update Location</button>
+                    <button type="button" id="updateLocationBtn" class="btn btn-outline-secondary">Update Location</button>
                 </div>
-                <div class="form-text small" id="locationStatus">Type an address or postcode (e.g., 'SW1A 1AA', 'London', '2 Cosgrove Crescent')</div>
+                <div class="form-text small" id="locationStatus" aria-live="polite">Type an address or postcode (e.g., 'SW1A 1AA', 'London', '2 Cosgrove Crescent')</div>
+                <div class="form-text small">The location that you enter is sent to OpenStreetMap to find its coordinates.</div>
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label for="distance" class="form-label fw-bold">Search Distance</label>
@@ -35,7 +36,7 @@
             <div class="col-sm-6 col-lg-3">
                 <!-- Spacer label keeps the button level with the inputs beside it -->
                 <span class="form-label fw-bold d-none d-sm-block invisible" aria-hidden="true">Search</span>
-                <button onclick="submitData()" class="btn btn-primary w-100" id="submitBtn">Submit</button>
+                <button type="button" class="btn btn-primary w-100" id="submitBtn">Submit</button>
             </div>
         </div>
 

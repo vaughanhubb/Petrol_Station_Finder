@@ -39,10 +39,10 @@ flowchart LR
 The app is a [C# .NET Aspire] solution with two services:
 
 - **ApiService** holds the gov.uk API credentials. The Fuel Finder API has no location search: it
-  returns every UK forecourt (about 8,100) in batches of 500. On start-up the service logs in with
+  returns every UK forecourt (more than 8,000) in batches of 500. On start-up the service logs in with
   OAuth 2.0 client credentials, downloads every forecourt and price batch, and caches them
   (stations for 1 hour, prices for 15 minutes). It stays within
-  the API's limits of one request at a time and 60 requests per minute. Each search filters the
+  the API's limits of one request at a time and 100 requests per minute. Each search filters the
   cached stations by distance using the Haversine formula.
 - **Web** serves the page and forwards searches to the ApiService, so credentials never reach the
   browser. Sorting, filtering, pagination, export and the details window all run in the browser
@@ -86,7 +86,8 @@ The Aspire dashboard opens (normally at https://localhost:7153). Open the **webf
 to use the site (normally https://localhost:7052).
 
 The first search after start-up can take up to about 30 seconds while every forecourt is
-downloaded from gov.uk. After that, searches are answered from the cache in milliseconds.
+downloaded from gov.uk. After that, searches are answered from the cache. When the cached prices expire
+(after 15 minutes), the next search waits while they are downloaded again.
 
 ### Running without Aspire
 
@@ -119,6 +120,7 @@ ApiService settings (`Fuel_Station_Locator.ApiService/appsettings.json`):
 | `FuelFinderApi:ClientSecret` | – | OAuth client secret (supplied by the AppHost from user secrets) |
 | `FuelFinderApi:StationCacheMinutes` | `60` | How long forecourt details are cached |
 | `FuelFinderApi:PriceCacheMinutes` | `15` | How long prices are cached |
+| `FuelFinderApi:RequestTimeoutSeconds` | `120` | Time limit for each gov.uk call, including the response body. The wait for the response headers, with retries, never exceeds 120 seconds |
 
 ## API
 
@@ -133,12 +135,26 @@ brand, phone number, distance, amenities, opening hours, fuel types sold and cur
 (`e10`, `e5`, `b7_Standard`, `b7_Premium`, `b10`, `hvo`, in pence per litre). If the gov.uk API
 can't be reached or returns no usable data, it returns `502` with a problem-details body.
 
-`maxDistanceMiles` must be from 1 to 100 (the default is 20). Other values return `400`. The Web app
+`maxDistanceMiles` must be from 1 to 100 (the default is 20). Other values return `400`.
+`latitude` and `longitude` are required. The Web app
 accepts 30 searches per minute from each client address, and returns `429` above that limit.
-Behind a reverse proxy, configure forwarded headers in the Web app. Without them, all users share one limit.
 
 `Fuel_Station_Locator.ApiService/Fuel_Station_Locator.ApiService.http` has a ready-made request
 for Visual Studio and VS Code.
+
+## Deployment
+
+Set these environment variables for the Web app:
+
+| Variable | Value |
+|---|---|
+| `AllowedHosts` | The public host name, for example `fuel.example.com`. The default accepts all host names. |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` if the app is behind a reverse proxy. Without it, all users share one search limit. |
+
+> **CAUTION:** With `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, the app trusts the forwarded headers of every caller.
+> A caller that can connect directly can then avoid the search limit. Permit connections only from the proxy.
+
+Do not expose the ApiService to the internet.
 
 ## Tests
 
@@ -164,10 +180,12 @@ Fuel_Station_Locator/
 ├── Fuel_Station_Locator.ApiService/       gov.uk client, caching and distance search
 │   ├── Controllers/FuelFinderController.cs    GET /fuel-finder/near
 │   ├── Services/FuelFinderClient.cs           OAuth, batch paging, rate limiting, caching
+│   ├── Services/RequestSpacingHandler.cs      Spaces the gov.uk calls and their retries
 │   └── Models/PetrolStation.cs                Response model
 ├── Fuel_Station_Locator.Web/              The website
 │   ├── Components/Pages/Home.razor            Page markup
 │   ├── wwwroot/app.js                         Search, sorting, filtering, export, details window
+│   ├── wwwroot/theme.js                       Applies the theme before the page is drawn
 │   ├── wwwroot/app.css                        Layout and light/dark themes
 │   └── Program.cs                             Serves the page and forwards searches
 ├── Fuel_Station_Locator.ServiceDefaults/  Shared Aspire defaults (telemetry, health checks, resilience)

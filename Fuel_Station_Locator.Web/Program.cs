@@ -12,7 +12,7 @@ builder.Services.AddRazorComponents();
 
 // HttpClient for the ApiService, resolved via Aspire service discovery
 // (falls back to "services:apiservice" in appsettings.Development.json when run without the AppHost).
-// The first search after startup can wait for all ~8,100 forecourts to download in 500-record batches, so allow extra time.
+// The first search after startup can wait for every forecourt to download in 500-record batches, so allow extra time.
 #pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers: replace the 10s default from ServiceDefaults
 builder.Services.AddHttpClient("apiservice", client => client.BaseAddress = new Uri("https+http://apiservice"))
     .RemoveAllResilienceHandlers()
@@ -42,6 +42,19 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
     // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
     app.UseHsts();
+
+    // Not in Development, where the policy would block the scripts that the .NET tools add to the page
+    app.Use((context, next) =>
+    {
+        var headers = context.Response.Headers;
+        headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; " +
+            "connect-src 'self' https://nominatim.openstreetmap.org; " +
+            "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+        headers.XContentTypeOptions = "nosniff";
+        // Nominatim's usage policy needs the site's origin in the Referer header, so do not use no-referrer
+        headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+        return next(context);
+    });
 }
 
 app.UseHttpsRedirection();

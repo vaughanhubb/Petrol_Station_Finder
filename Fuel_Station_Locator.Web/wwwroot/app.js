@@ -34,6 +34,12 @@
         var submitBtn = document.getElementById('submitBtn');
         if (submitBtn) {
             submitBtn.disabled = false;
+            submitBtn.addEventListener('click', submitData);
+        }
+
+        var updateLocationBtn = document.getElementById('updateLocationBtn');
+        if (updateLocationBtn) {
+            updateLocationBtn.addEventListener('click', updateLocation);
         }
 
         // Enter in the location box runs a search
@@ -42,7 +48,7 @@
             addressInput.addEventListener('keydown', function(event) {
                 if (event.key === 'Enter') {
                     event.preventDefault();
-                    window.submitData();
+                    submitData();
                 }
             });
         }
@@ -82,6 +88,9 @@
                 if (!btn || btn.disabled) return;
                 currentPage = parseInt(btn.getAttribute('data-page'), 10);
                 renderTable();
+                // The render replaced the clicked button, so move the focus to the current page's button
+                var current = pagination.querySelector('.active button');
+                if (current) current.focus({ preventScroll: true });
                 var table = document.getElementById('stationsTable');
                 if (table) table.scrollIntoView({ behavior: 'smooth', block: 'start' });
             });
@@ -189,7 +198,7 @@
     }
 
     // Update location button - only updates lat/long, does NOT trigger search
-    window.updateLocation = function() {
+    function updateLocation() {
         var addressInput = document.getElementById('addressInput');
         if (!addressInput) return;
 
@@ -202,9 +211,8 @@
         var search = latestSearch;
 
         resolveLocation(addressInput.value)
-            .then(function(coords) {
+            .then(function() {
                 if (search !== latestSearch) return; // a search started since, and it owns the status
-                console.log('Location updated:', coords);
                 setStatus('<small>Location set to ' + escapeHtml(resolvedQuery) + '</small>');
             })
             .catch(function(error) {
@@ -212,10 +220,10 @@
                 console.error('Geocoding error:', error);
                 setStatus('<small class="text-danger">Failed to geocode. Try a different location.</small>');
             });
-    };
+    }
 
     // Submit search function (ALWAYS uses live data from gov.uk API)
-    window.submitData = function() {
+    function submitData() {
         var addressInput = document.getElementById('addressInput');
         if (!addressInput) return;
 
@@ -240,15 +248,12 @@
             })
             .then(function(coords) {
                 if (search !== latestSearch) throw null;
-                console.log('Search Location:', coords);
                 setStatus('<small>Searching near ' + escapeHtml(place) + '...</small>');
                 setTableMessage('Loading live prices from gov.uk Fuel Finder...', 'text-body-secondary');
 
                 var url = apiBaseUrl + '?latitude=' + encodeURIComponent(coords.lat) +
                            '&longitude=' + encodeURIComponent(coords.lon) +
                            '&maxDistanceMiles=' + encodeURIComponent(distance);
-
-                console.log('API URL:', url);
 
                 return fetch(url, { credentials: 'same-origin' }).then(function(response) {
                     return response.json().catch(function() { return null; }).then(function(body) {
@@ -280,9 +285,10 @@
             .catch(function(error) {
                 if (!error || search !== latestSearch) return; // already shown, or a newer search is running
                 console.error('Search error:', error);
+                setStatus('<small class="text-danger">Search failed. Try again.</small>');
                 setTableMessage('Error: ' + error.message, 'text-danger');
             });
-    };
+    }
 
     // Geocode address to coordinates using Nominatim API. Resolves to {lat, lon} or null.
     function geocodeAddress(query) {
@@ -301,7 +307,7 @@
                 if (data && data.length > 0 && data[0].lat && data[0].lon) {
                     return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
                 }
-                console.error('Geocoding API returned no results for:', query);
+                console.error('Geocoding API returned no results');
                 return null;
             })
             .catch(function(error) {
@@ -581,6 +587,7 @@
             '<button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="showAllBrandsBtn">Show all brands</button></td></tr>';
         document.getElementById('showAllBrandsBtn').addEventListener('click', function() {
             setBrandSelection(new Set(brandOptions().map(function(o) { return o.key; })));
+            document.getElementById('brandFilterBtn').focus(); // the render removed this button
         });
         var bar = document.getElementById('paginationBar');
         if (bar) bar.hidden = true;
@@ -825,10 +832,10 @@
             var isToday = day === todayName;
             return '<tr' + (isToday ? ' class="today"' : '') + '><th scope="row">' + titleCase(day) +
                 (isToday ? ' <span class="small fw-normal">(today)</span>' : '') + '</th>' +
-                '<td class="text-end">' + formatHours(ot.usualDays && ot.usualDays[day]) + '</td></tr>';
+                '<td class="text-end">' + escapeHtml(formatHours(ot.usualDays && ot.usualDays[day])) + '</td></tr>';
         });
         if (ot.bankHoliday) {
-            rows.push('<tr><th scope="row">Bank holidays</th><td class="text-end">' + formatHours(ot.bankHoliday) + '</td></tr>');
+            rows.push('<tr><th scope="row">Bank holidays</th><td class="text-end">' + escapeHtml(formatHours(ot.bankHoliday)) + '</td></tr>');
         }
 
         return tile('Opening hours', '<table class="detail-table"><tbody>' + rows.join('') + '</tbody></table>');

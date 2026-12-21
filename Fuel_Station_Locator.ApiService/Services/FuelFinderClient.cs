@@ -20,7 +20,7 @@ public class FuelFinderClient
         NumberHandling = JsonNumberHandling.AllowReadingFromString
     };
 
-    // Safety cap: ~8,700 forecourts today = 18 batches. Stops a runaway loop if the API never returns an empty batch.
+    // Safety cap: over 8,000 forecourts today = about 17 batches. Stops a runaway loop if the API never returns an empty batch.
     private const int MaxBatches = 100;
     private const int BatchSize = 500;
 
@@ -32,21 +32,19 @@ public class FuelFinderClient
     private string? _accessToken;
     private DateTimeOffset _tokenExpiry;
 
-    // Developer guidelines: live limit is 100 requests/minute and 1 concurrent request per client,
-    // so every call goes through _requestLock and calls are spaced at least MinRequestInterval apart.
-    private static readonly TimeSpan MinRequestInterval = TimeSpan.FromMilliseconds(650);
+    // Developer guidelines: 1 concurrent request per client, so every call goes through _requestLock.
+    // RequestSpacingHandler keeps the calls under the rate limit.
     private readonly SemaphoreSlim _requestLock = new(1, 1);
     // The resilience handler's timeouts end at the response headers, so this also covers a stalled body
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
-    private DateTimeOffset _lastRequest = DateTimeOffset.MinValue;
+    private readonly TimeSpan _requestTimeout;
 
     private readonly TimeSpan _stationCacheDuration;
     private readonly TimeSpan _priceCacheDuration;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private List<PfsRecord>? _forecourts;
     private DateTimeOffset _forecourtsExpiry;
-    private IReadOnlyList<FuelStationResult>? _cachedStations;
-    private DateTimeOffset _pricesExpiry;
+    // One reference, so a reader without the lock never sees new stations with an old expiry
+    private volatile StationCache? _cache;
 
     public FuelFinderClient(HttpClient httpClient, IConfiguration configuration, ILogger<FuelFinderClient> logger)
     {
@@ -56,6 +54,7 @@ public class FuelFinderClient
         // Guideline cache durations: station data 1 hour, price data 15 minutes.
         _stationCacheDuration = TimeSpan.FromMinutes(configuration.GetValue("FuelFinderApi:StationCacheMinutes", 60));
         _priceCacheDuration = TimeSpan.FromMinutes(configuration.GetValue("FuelFinderApi:PriceCacheMinutes", 15));
+        _requestTimeout = TimeSpan.FromSeconds(configuration.GetValue("FuelFinderApi:RequestTimeoutSeconds", 120));
     }
 
     /// <summary>
@@ -63,15 +62,15 @@ public class FuelFinderClient
     /// </summary>
     public async Task<IReadOnlyList<FuelStationResult>> GetAllStationsAsync(CancellationToken cancellationToken = default)
     {
-        if (_cachedStations != null && DateTimeOffset.UtcNow < _pricesExpiry)
-            return _cachedStations;
+        if (_cache is { } cached && DateTimeOffset.UtcNow < cached.Expiry)
+            return cached.Stations;
 
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
             // Another request may have refreshed the cache while we waited.
-            if (_cachedStations != null && DateTimeOffset.UtcNow < _pricesExpiry)
-                return _cachedStations;
+            if (_cache is { } refreshed && DateTimeOffset.UtcNow < refreshed.Expiry)
+                return refreshed.Stations;
 
             // Every request shares this load, so the caller's token must not cancel it. SendRateLimitedAsync limits each call.
             var started = DateTimeOffset.UtcNow;
@@ -100,8 +99,7 @@ public class FuelFinderClient
                 "Loaded {Stations} forecourts and {Prices} price records from gov.uk Fuel Finder in {Seconds:F1}s",
                 stations.Count, prices.Count, (DateTimeOffset.UtcNow - started).TotalSeconds);
 
-            _cachedStations = stations;
-            _pricesExpiry = DateTimeOffset.UtcNow + _priceCacheDuration;
+            _cache = new StationCache(stations, DateTimeOffset.UtcNow + _priceCacheDuration);
             return stations;
         }
         finally
@@ -131,6 +129,10 @@ public class FuelFinderClient
             if (response.StatusCode == HttpStatusCode.NotFound)
                 break;
 
+            // gov.uk can revoke a token before it expires; the next load then logs in again.
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                _accessToken = null;
+
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -156,28 +158,17 @@ public class FuelFinderClient
     }
 
     /// <summary>
-    /// Sends one request at a time, spaced to stay under the 100 requests/minute limit.
+    /// Sends one request at a time, and stops waiting for it after the request timeout.
     /// </summary>
     private async Task<HttpResponseMessage> SendRateLimitedAsync(Func<HttpRequestMessage> createRequest, CancellationToken cancellationToken)
     {
         await _requestLock.WaitAsync(cancellationToken);
         try
         {
-            var wait = _lastRequest + MinRequestInterval - DateTimeOffset.UtcNow;
-            if (wait > TimeSpan.Zero)
-                await Task.Delay(wait, cancellationToken);
-
             using var request = createRequest();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
-            try
-            {
-                return await _httpClient.SendAsync(request, timeout.Token);
-            }
-            finally
-            {
-                _lastRequest = DateTimeOffset.UtcNow;
-            }
+            timeout.CancelAfter(_requestTimeout);
+            return await _httpClient.SendAsync(request, timeout.Token);
         }
         finally
         {
@@ -307,6 +298,8 @@ public class FuelFinderClient
             BankHolidayType = o.BankHoliday?.Type
         };
     }
+
+    private sealed record StationCache(IReadOnlyList<FuelStationResult> Stations, DateTimeOffset Expiry);
 
     // ---- gov.uk Fuel Finder wire format ----
 

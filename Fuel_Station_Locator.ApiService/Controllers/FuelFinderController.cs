@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Polly;
 using Fuel_Station_Locator.ApiService.Models;
 using Fuel_Station_Locator.ApiService.Services;
@@ -29,8 +30,8 @@ public class FuelFinderController : ControllerBase
     /// </summary>
     [HttpGet("/fuel-finder/near")]
     public async Task<ActionResult<List<FuelStationResult>>> FindFuelStationsNear(
-        [FromQuery] double latitude,
-        [FromQuery] double longitude,
+        [FromQuery, BindRequired, Range(-90.0, 90.0)] double latitude,
+        [FromQuery, BindRequired, Range(-180.0, 180.0)] double longitude,
         [FromQuery, Range(1, 100)] int maxDistanceMiles = 20,
         CancellationToken cancellationToken = default)
     {
@@ -62,8 +63,8 @@ public class FuelFinderController : ControllerBase
 
         stations.Sort((a, b) => Nullable.Compare(a.DistanceMiles, b.DistanceMiles));
 
-        _logger.LogInformation("Found {Count} of {Total} fuel stations within {Distance} miles of {Lat},{Lon}",
-            stations.Count, allStations.Count, maxDistanceMiles, latitude, longitude);
+        _logger.LogInformation("Found {Count} of {Total} fuel stations within {Distance} miles",
+            stations.Count, allStations.Count, maxDistanceMiles);
 
         return Ok(stations);
     }

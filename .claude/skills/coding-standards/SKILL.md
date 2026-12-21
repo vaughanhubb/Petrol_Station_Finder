@@ -32,7 +32,8 @@ Formatters and compilers find layout errors, so these rules cover only what thos
 - **CS-15** An incomplete or empty upstream response is a failure. Do not cache it as a success.
 - **CS-16** Only `ApiService` retries gov.uk failures. `Web` must not retry them, because the attempts then multiply.
   `ServiceDefaults` adds retries to each `HttpClient` by default.
-- **CS-17** Send every gov.uk call through `SendRateLimitedAsync`. Each retry must also obey the request spacing.
+- **CS-17** Send every gov.uk call through `SendRateLimitedAsync`, which permits one call at a time.
+  `RequestSpacingHandler` spaces the calls. Keep it inside the resilience handler so that it also spaces retries.
 - **CS-18** Use structured log templates, not interpolated strings.
 
 ## JavaScript (`app.js`)

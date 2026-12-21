@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Fuel_Station_Locator.Web.Components;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Fuel_Station_Locator.Tests;
@@ -51,6 +53,26 @@ public class WebProxyTests
         var rejected = await client.GetAsync(Search);
 
         Assert.AreEqual(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ProductionPageSendsSecurityHeadersAndHasNoInlineScript()
+    {
+        await using var factory = CreateFactory(new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json("[]")))
+            .WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+
+        var response = await CreateClient(factory).GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("default-src 'self'", policy);
+        Assert.Contains("frame-ancestors 'none'", policy);
+        Assert.DoesNotContain("unsafe-inline", policy);
+        Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.AreEqual("strict-origin-when-cross-origin", response.Headers.GetValues("Referrer-Policy").Single());
+        // The policy blocks these, so the page would stop working.
+        Assert.IsFalse(Regex.IsMatch(html, @"<script(?![^>]*\ssrc=)|\son\w+=|\sstyle="), "inline script, handler or style");
     }
 
     private static WebApplicationFactory<App> CreateFactory(StubHttpMessageHandler stub) =>
