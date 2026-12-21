@@ -486,7 +486,8 @@ $RECYCLE.BIN/
 ##
 
 # Local AI-assistant / Aspire CLI state
-.claude/
+.claude/*
+!.claude/skills/
 .aspire/
 
 # Never commit secrets (use `dotnet user-secrets` - see README)
